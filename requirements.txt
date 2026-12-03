@@ -1,0 +1,7 @@
+mcp>=2.0.0
+langgraph
+langchain-ollama
+langchain-core
+pydantic
+rich
+pytest
