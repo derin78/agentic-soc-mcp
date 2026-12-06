@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypedDict
@@ -124,11 +125,27 @@ def create_llm() -> ChatOllama:
     return ChatOllama(model="qwen3.5:4b", reasoning=False, temperature=0)
 
 
+_FORWARDED_TI_ENV_VARS = ("SOC_AUDIT_DB_PATH", "SOC_TI_OFFLINE_ONLY")
+
+
 def create_mcp_client(
     servers: dict[str, dict[str, Any]] | None = None,
 ) -> MultiServerMCPClient:
     """Instantiate a MultiServerMCPClient for the TI and Host stdio MCP servers."""
-    return MultiServerMCPClient(servers or DEFAULT_MCP_SERVERS)
+    if servers is not None:
+        return MultiServerMCPClient(servers)
+
+    resolved_servers: dict[str, dict[str, Any]] = {
+        name: dict(cfg) for name, cfg in DEFAULT_MCP_SERVERS.items()
+    }
+    ti_env = dict(resolved_servers["ti"].get("env") or {})
+    for var in _FORWARDED_TI_ENV_VARS:
+        val = os.getenv(var)
+        if val is not None:
+            ti_env[var] = val
+    if ti_env:
+        resolved_servers["ti"]["env"] = ti_env
+    return MultiServerMCPClient(resolved_servers)
 
 
 def isolate_host(hostname: str, alert_id: str, reason: str) -> dict[str, Any]:

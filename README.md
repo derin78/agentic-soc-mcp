@@ -55,16 +55,19 @@ flowchart TD
 agentic-soc-mcp/
 ├── agent/
 │   ├── __init__.py
+│   ├── audit_db.py         # SQLite TI cache, triage audit ledger, and Markdown report exporter
 │   ├── graph.py            # LangGraph state machine, prompt-injection defense, HITL gate
 │   └── mcp_client.py       # Lightweight MCP v2 stdio -> LangChain StructuredTool adapter
 ├── data/
 │   └── sample_alerts.json  # 3 realistic SOC alerts (Tor brute-force, Cobalt Strike C2, benign scan)
 ├── mcp_servers/
-│   ├── ti_server.py        # Threat Intelligence MCP server (IP & hash reputation)
+│   ├── ti_server.py        # Hybrid Threat Intel MCP server (AbuseIPDB/VT + local fallback + cache)
 │   └── host_server.py      # Host Context MCP server (CMDB, failed logins, active sessions)
 ├── tests/
+│   ├── test_audit_and_hybrid_ti.py  # SQLite TI cache, mocked live TI, audit & report tests
 │   └── test_soc_triage.py  # Unit, stdio MCP, prompt-injection, and HITL approve/decline tests
-├── main.py                 # Rich-powered interactive & CLI triage runner
+├── .env.example            # Optional AbuseIPDB / VirusTotal API key placeholders
+├── main.py                 # Rich-powered interactive & CLI triage runner (--alert, --all, --history)
 ├── requirements.txt        # Python dependencies
 ├── LICENSE                 # MIT License
 └── README.md
@@ -117,6 +120,23 @@ Displays the sample alert table and prompts for an alert number or `all`:
 ```powershell
 .\.venv\Scripts\python.exe main.py --all
 ```
+
+### View Recent Audit History (No Ollama / MCP Required)
+```powershell
+.\.venv\Scripts\python.exe main.py --history
+```
+
+---
+
+## Hybrid Live Threat Intel & Audit Ledger (v1.1)
+
+- **Hybrid TI Enrichment (`mcp_servers/ti_server.py`):**
+  - Optional `.env` keys (`ABUSEIPDB_API_KEY`, `VIRUSTOTAL_API_KEY`; see [`.env.example`](.env.example)) enable live AbuseIPDB v2 IP checks and VirusTotal v3 file hash lookups over `httpx` with a 10s timeout.
+  - Private/internal IPs (`ipaddress.ip_address(...).is_private`) bypass external APIs automatically, and missing keys, network errors, HTTP 404, or HTTP 429 rate limits fall back cleanly to the offline IoC database (`"source": "local_ioc"`).
+  - Live responses are normalized into compact JSON and cached in SQLite (`ti_cache`, 24-hour TTL) to conserve free-tier rate limits.
+- **SQLite Audit Ledger & Markdown Reports (`agent/audit_db.py`):**
+  - Every completed triage run logs its verdict, confidence, MITRE ATT&CK techniques, HITL decision (`approved`, `declined`, or `not_required`), and isolation status into `data/soc_audit.db` (`triage_audit` table).
+  - Generates a human-readable Markdown incident ticket at `reports/<alert_id>_<timestamp>.md` and exposes `main.py --history` to inspect the last 10 runs instantly.
 
 ### Run Automated Tests (No Live Ollama Required)
 All tests use deterministic mocked LLM responses alongside real local `stdio` MCP server invocations:

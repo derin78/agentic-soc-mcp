@@ -6,3 +6,6 @@ __pycache__/
 .vscode/
 opencode.json
 project_guide.txt
+data/soc_audit.db
+reports/
+

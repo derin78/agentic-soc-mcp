@@ -15,9 +15,18 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from agent.audit_db import (
+    DEFAULT_DB_PATH,
+    DEFAULT_REPORTS_DIR,
+    export_incident_report,
+    get_recent_audits,
+    log_triage_result,
+)
 from agent.graph import build_triage_graph, create_mcp_client
 
 ALERTS_PATH = Path(__file__).resolve().parent / "data" / "sample_alerts.json"
+AUDIT_DB_PATH = DEFAULT_DB_PATH
+REPORTS_DIR = DEFAULT_REPORTS_DIR
 console = Console()
 
 
@@ -119,10 +128,10 @@ def _print_stream_update(node_name: str, payload: Any) -> None:
         )
 
 
-async def triage_alert(graph: Any, alert: dict[str, Any]) -> None:
-    """Stream triage execution for one alert and handle HITL interrupts."""
-    alert_id = alert.get("alert_id", "UNKNOWN")
-    hostname = alert.get("hostname", "UNKNOWN")
+async def triage_alert(graph: Any, alert: dict[str, Any]) -> dict[str, Any]:
+    """Stream triage execution for one alert, handle HITL interrupts, and log/export results."""
+    alert_id = str(alert.get("alert_id", "UNKNOWN"))
+    hostname = str(alert.get("hostname", "UNKNOWN"))
     console.rule(f"[bold]Triaging {alert_id} ({hostname})[/bold]")
 
     config = {"configurable": {"thread_id": f"{alert_id}-{uuid.uuid4().hex[:8]}"}}
@@ -135,6 +144,10 @@ async def triage_alert(graph: Any, alert: dict[str, Any]) -> None:
         "isolation_result": None,
     }
 
+    verdict_data: dict[str, Any] = {}
+    hitl_decision = "not_required"
+    isolation_executed = False
+
     while True:
         interrupt_payload: Any = None
         async for chunk in graph.astream(pending_input, config=config, stream_mode="updates"):
@@ -142,6 +155,11 @@ async def triage_alert(graph: Any, alert: dict[str, Any]) -> None:
                 if node_name == "__interrupt__":
                     interrupt_payload = payload[0].value if payload else {}
                 else:
+                    if node_name == "synthesize_verdict" and isinstance(payload, dict):
+                        verdict_data = payload.get("verdict") or verdict_data
+                    elif node_name == "execute_isolation" and isinstance(payload, dict):
+                        iso = payload.get("isolation_result") or {}
+                        isolation_executed = bool(iso.get("executed"))
                     _print_stream_update(node_name, payload)
 
         if interrupt_payload is None:
@@ -154,7 +172,57 @@ async def triage_alert(graph: Any, alert: dict[str, Any]) -> None:
         console.print(f"\n[bold red]HITL APPROVAL REQUIRED:[/bold red] {prompt_msg}")
         answer = console.input("Confirm isolation [y/n]: ").strip().lower()
         approved = answer in {"y", "yes"}
+        hitl_decision = "approved" if approved else "declined"
         pending_input = Command(resume=approved)
+
+    audit_record = log_triage_result(
+        alert_id=alert_id,
+        hostname=hostname,
+        verdict=str(verdict_data.get("verdict", "Suspicious")),
+        confidence=int(verdict_data.get("confidence", 0)),
+        mitre_techniques=verdict_data.get("mitre_techniques") or [],
+        recommended_action=str(verdict_data.get("recommended_action", "monitor")),
+        hitl_decision=hitl_decision,
+        isolation_executed=isolation_executed,
+        rationale=str(verdict_data.get("rationale", "")),
+        db_path=AUDIT_DB_PATH,
+    )
+    report_path = export_incident_report(audit_record, output_dir=REPORTS_DIR)
+    console.print(f"  [dim]Audit logged (id={audit_record['id']}) | Report saved: {report_path}[/dim]")
+    return audit_record
+
+
+def display_audit_history(limit: int = 10, db_path: Path | None = None) -> None:
+    """Render a Rich table of recent triage audit records without invoking Ollama or MCP."""
+    records = get_recent_audits(limit=limit, db_path=db_path or AUDIT_DB_PATH)
+    if not records:
+        console.print("[yellow]No triage audit records found.[/yellow]")
+        return
+
+    table = Table(title=f"Recent SOC Triage Audit History (Last {limit})")
+    table.add_column("ID", style="cyan", justify="right")
+    table.add_column("Timestamp (UTC)")
+    table.add_column("Alert ID", style="bold")
+    table.add_column("Hostname")
+    table.add_column("Verdict")
+    table.add_column("Conf.", justify="right")
+    table.add_column("Action")
+    table.add_column("HITL")
+    table.add_column("Isolated")
+
+    for rec in records:
+        table.add_row(
+            str(rec["id"]),
+            str(rec["timestamp_utc"]),
+            str(rec["alert_id"]),
+            str(rec["hostname"]),
+            str(rec["verdict"]),
+            f"{rec['confidence']}%",
+            str(rec["recommended_action"]),
+            str(rec["hitl_decision"]),
+            "Yes" if rec["isolation_executed"] else "No",
+        )
+    console.print(table)
 
 
 async def async_main(args: argparse.Namespace) -> None:
@@ -178,12 +246,21 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Agentic SOC Triage CLI")
     parser.add_argument("--alert", help="Alert number (1-N) or Alert ID (e.g. ALT-2026-001)")
     parser.add_argument("--all", action="store_true", help="Triage all sample alerts")
+    parser.add_argument(
+        "--history",
+        action="store_true",
+        help="Show the last 10 triage runs from the SQLite audit ledger and exit",
+    )
     return parser.parse_args()
 
 
 def main() -> None:
     try:
-        asyncio.run(async_main(parse_args()))
+        args = parse_args()
+        if args.history:
+            display_audit_history(limit=10)
+            return
+        asyncio.run(async_main(args))
     except KeyboardInterrupt:
         console.print("\n[yellow]Interrupted by user.[/yellow]")
 

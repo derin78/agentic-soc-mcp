@@ -4,4 +4,6 @@ langchain-ollama
 langchain-core
 pydantic
 rich
+httpx
+python-dotenv
 pytest

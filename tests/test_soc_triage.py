@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import StructuredTool
@@ -44,7 +45,10 @@ def test_untrusted_alert_tag_sanitization() -> None:
     assert "[tag_removed]" in formatted
 
 
-def test_mcp_servers_stdio_tools() -> None:
+def test_mcp_servers_stdio_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("SOC_AUDIT_DB_PATH", str(tmp_path / "test.db"))
+    monkeypatch.setenv("SOC_TI_OFFLINE_ONLY", "1")
+
     async def _check() -> None:
         async with create_mcp_client() as client:
             tools = await client.get_tools()
@@ -58,6 +62,7 @@ def test_mcp_servers_stdio_tools() -> None:
             }
             ti_ip = json.loads(await tool_map["lookup_ip_reputation"].ainvoke({"ip_address": "185.220.101.4"}))
             assert ti_ip["reputation"] == "malicious"
+            assert ti_ip["source"] == "local_ioc"
 
             ti_hash = json.loads(
                 await tool_map["lookup_file_hash"].ainvoke(
@@ -65,6 +70,7 @@ def test_mcp_servers_stdio_tools() -> None:
                 )
             )
             assert ti_hash["reputation"] == "malicious"
+            assert ti_hash["source"] == "local_ioc"
 
             host_ctx = json.loads(await tool_map["get_host_context"].ainvoke({"hostname": "FINANCE-PC-04"}))
             assert host_ctx["criticality"] == "HIGH"
@@ -268,8 +274,11 @@ def test_prompt_injection_defense_in_graph() -> None:
     asyncio.run(_run())
 
 
-def test_hitl_cli_decline_n_and_approve_y_paths(monkeypatch: Any) -> None:
+def test_hitl_cli_decline_n_and_approve_y_paths(monkeypatch: Any, tmp_path: Path) -> None:
     """Verify main.triage_alert handles both 'n' (decline) and 'y' (approve) HITL inputs."""
+    monkeypatch.setattr(cli_main, "AUDIT_DB_PATH", tmp_path / "soc_audit.db")
+    monkeypatch.setattr(cli_main, "REPORTS_DIR", tmp_path / "reports")
+
     malicious_verdict = TriageVerdict(
         verdict="Malicious",
         confidence=96,
