@@ -1,6 +1,6 @@
 # Agentic SOC Triage (Local MCP + LangGraph)
 
-A **100% local, privacy-preserving Agentic SOC Tier-1 Triage toolkit** powered by **LangGraph**, **Model Context Protocol (MCP v2)** over `stdio`, and **`qwen3.5:4b` via Ollama**—engineered to run reliably on **CPU-only hardware** with zero external API calls or cloud telemetry exposure.
+A **100% local, privacy-preserving Agentic SOC Tier-1 Triage toolkit** powered by **LangGraph**, **Model Context Protocol (MCP v2)** over `stdio`, and **`qwen3.5:4b` via Ollama** engineered to run reliably on **CPU-only hardware** with zero external API calls or cloud telemetry exposure.
 
 ---
 
